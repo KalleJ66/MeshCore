@@ -1,4 +1,13 @@
 #include "SensorMesh.h"
+#include <OneWire.h>
+#include <DallasTemperature.h>
+
+#ifndef DS18B20_PIN
+  #define DS18B20_PIN 4
+#endif
+
+OneWire oneWire(DS18B20_PIN);
+DallasTemperature ds18b20(&oneWire);
 
 #ifdef DISPLAY_CLASS
   #include "UITask.h"
@@ -9,26 +18,52 @@ class MyMesh : public SensorMesh {
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables)
      : SensorMesh(board, radio, ms, rng, rtc, tables), 
-       battery_data(12*24, 5*60)    // 24 hours worth of battery data, every 5 minutes
+       battery_data(12*24, 5*60),   // 24 hours worth of data, every 5 minutes
+       temp_data(12*24, 5*60)
   {
+    ds18b20.begin();
   }
 
 protected:
   /* ========================== custom logic here ========================== */
-  Trigger low_batt, critical_batt;
-  TimeSeriesData  battery_data;
+  Trigger low_batt, critical_batt, high_temp_alert;
+  TimeSeriesData  battery_data, temp_data;
+  float ds18b20_temperature = NAN;
 
   void onSensorDataRead() override {
     float batt_voltage = getVoltage(TELEM_CHANNEL_SELF);
+    ds18b20.requestTemperatures();
+    float tempC = ds18b20.getTempCByIndex(0);
+
+    // Kontrollera att sensorn svarar (-127 betyder felkoppling eller saknat motstånd)
+    if (tempC != DEVICE_DISCONNECTED_C && tempC > -55.0f) {
+      ds18b20_temperature = tempC;
+      temp_data.recordData(getRTCClock(), tempC);
+      // Valfritt: Skicka ett högprioriterat larm om temperaturen överstiger 30 grader
+      alertIf(tempC > 30.0f, high_temp_alert, HIGH_PRI_ALERT, "Varning: Hog temperatur!");
+    }
 
     battery_data.recordData(getRTCClock(), batt_voltage);   // record battery
     alertIf(batt_voltage < 3.4f, critical_batt, HIGH_PRI_ALERT, "Battery is critical!");
     alertIf(batt_voltage < 3.6f, low_batt, LOW_PRI_ALERT, "Battery is low");
   }
 
+  float getTelemetryTemperature() override {
+    if (!isnan(ds18b20_temperature)) {
+      return ds18b20_temperature;
+    }
+    return SensorMesh::getTelemetryTemperature();
+  }
+
   int querySeriesData(uint32_t start_secs_ago, uint32_t end_secs_ago, MinMaxAvg dest[], int max_num) override {
-    battery_data.calcMinMaxAvg(getRTCClock(), start_secs_ago, end_secs_ago, &dest[0], TELEM_CHANNEL_SELF, LPP_VOLTAGE);
-    return 1;
+    int count = 0;
+    if (count < max_num) {
+      battery_data.calcMinMaxAvg(getRTCClock(), start_secs_ago, end_secs_ago, &dest[count++], TELEM_CHANNEL_SELF, LPP_VOLTAGE);
+    }
+    if (count < max_num) {
+      temp_data.calcMinMaxAvg(getRTCClock(), start_secs_ago, end_secs_ago, &dest[count++], TELEM_CHANNEL_SELF, LPP_TEMPERATURE);
+    }
+    return count;
   }
 
   bool handleCustomCommand(uint32_t sender_timestamp, char* command, char* reply) override {
