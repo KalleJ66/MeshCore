@@ -115,6 +115,8 @@ protected:
     bool isTriggered() const { return text[0] != 0; }
   };
   void alertIf(bool condition, Trigger& t, AlertPriority pri, const char* text);
+  bool hasAlertRecipient(AlertPriority pri);
+  bool hasPendingAlerts() const { return num_alert_tasks > 0; }
 
   virtual void onSensorDataRead() = 0;   // for app to implement
   virtual int querySeriesData(uint32_t start_secs_ago, uint32_t end_secs_ago, MinMaxAvg dest[], int max_num) = 0;  // for app to implement

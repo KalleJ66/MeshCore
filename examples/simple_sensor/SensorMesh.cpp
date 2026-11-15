@@ -312,6 +312,16 @@ void SensorMesh::alertIf(bool condition, Trigger& t, AlertPriority pri, const ch
   }
 }
 
+bool SensorMesh::hasAlertRecipient(AlertPriority pri) {
+  uint8_t permission = pri == HIGH_PRI_ALERT ? PERM_RECV_ALERTS_HI : PERM_RECV_ALERTS_LO;
+  for (int i = 0; i < acl.getNumClients(); i++) {
+    if (acl.getClientByIdx(i)->permissions & permission) {
+      return true;
+    }
+  }
+  return false;
+}
+
 float SensorMesh::getAirtimeBudgetFactor() const {
   return _prefs.airtime_factor;
 }

@@ -1,0 +1,141 @@
+# WSL3 DS18B20 Hourly Reporting
+
+This guide covers the `Heltec_WSL3_ds18b20` sensor build, sending hourly
+temperature reports to a LoRa gateway, and identifying the device in a
+database.
+
+## What the firmware does
+
+Build the `Heltec_WSL3_ds18b20` PlatformIO environment. The firmware reads the
+DS18B20, sends a low-priority text alert to ACL clients allowed to receive
+low-priority alerts, then enters ESP32 deep sleep for one hour after the alert
+queue finishes. High-temperature and battery warnings use high-priority alerts.
+
+The report text is similar to:
+
+```text
+DS18B20: 23.4 C
+```
+
+If the sensor is disconnected, it reports:
+
+```text
+DS18B20 sensor unavailable
+```
+
+An alert is acknowledged by the recipient when possible. The low-priority
+hourly report makes one attempt per eligible ACL client; if no acknowledgement
+arrives, the alert timeout expires and the device still sleeps. Keep the
+gateway online during the sensor's wake window.
+
+If no low-priority alert-enabled ACL client exists, the sensor stays awake and
+prints a warning over USB serial instead of sleeping. Configure the gateway
+before deploying the sensor.
+
+Deep sleep restarts the ESP32, so the sensor's in-memory time-series history
+does not persist across hourly cycles. Store reports on the gateway or in the
+database if historical data is required.
+
+## Device ID, name, and ACL
+
+These are separate values:
+
+- **Sensor device ID:** the sensor's full public key, printed at boot as
+  `Sensor ID`. Use this as the database `device_id`. It persists across
+  reboots unless the filesystem is erased or the identity is changed.
+- **Sensor name:** an advertised label, set separately from the public key.
+- **ACL ID:** the public key of a client or gateway allowed to receive alerts
+  from the sensor. ACL entries contain keys and permissions, not names.
+
+Use the full 64-character hexadecimal public key as the database key. Store a
+human-readable name separately, for example in a device table mapping
+`device_id` to `greenhouse-01`.
+
+## Provision the gateway
+
+1. Change the sensor's admin password before pairing. The WSL3 configuration
+   currently uses the example password `password`; replace it with a unique
+   value in `variants/heltec_v3/platformio.ini` before deployment.
+2. Keep the sensor awake and connect the gateway to the MeshCore network.
+   Have the gateway log in to the sensor using the admin password. A successful
+   login adds the gateway's public key to the sensor ACL and initially enables
+   both alert priorities.
+3. Connect to the sensor's USB serial port at **115200 baud**. Send commands
+   with a carriage return (CR) or CRLF line ending:
+
+   ```text
+   set name greenhouse-01
+   get name
+   get acl
+   ```
+
+   `get acl` prints each active ACL entry as permission bits followed by the
+   peer's full public key. Match the gateway's public key, not the sensor's
+   `Sensor ID`.
+4. Reduce the gateway from admin to read-only while keeping both alert
+   priorities enabled:
+
+   ```text
+   setperm <gateway-public-key-64-hex> 193
+   ```
+
+   `193` (`0xC1`) is read-only permission plus low- and high-priority alert
+   permissions. Use `65` (`0x41`) instead if the gateway should receive only
+   the low-priority hourly report and not high-priority warnings.
+5. Run `get acl` again to verify the gateway's entry. Only keep the intended
+   gateway alert-enabled; the firmware sends an alert to **every** ACL client
+   that has the corresponding alert permission. Other clients can remain
+   read-only without alerts by setting their permission value to `1`.
+
+The admin login grants admin permissions initially. Do not leave the example
+password in use, and reduce the gateway's permissions after pairing.
+
+## Receive reports with `simple_secure_chat`
+
+The `simple_secure_chat` example can receive the sensor's hourly text alert and
+print it to the gateway's USB serial port. Its output is human-readable, for
+example:
+
+```text
+(DIRECT) MSG -> from greenhouse-01
+   DS18B20: 23.4 C
+```
+
+To receive reports:
+
+1. Build `simple_secure_chat` for the gateway board, using LoRa settings
+   compatible with the sensor.
+2. Add the gateway's public key to the sensor ACL as described above. The
+   sensor must be awake while pairing. Use permission `65` (`0x41`) for the
+   hourly report only, or `193` (`0xC1`) to include high-priority warnings.
+3. Ensure the gateway has discovered or added the sensor as a contact. The
+   sensor's public key is its `Sensor ID`; having the gateway in the sensor's
+   ACL does not by itself add the sensor to the gateway's contact list.
+4. Open the gateway's USB serial port at **115200 baud** and leave it powered
+   and listening during the sensor's wake window.
+
+The example prints the sender's contact name, not its full public key, and
+also writes other console output to serial. For database ingestion, maintain a
+name-to-public-key mapping or extend the receive callback to include the
+sender's public key; parse the report text rather than treating all serial
+output as temperature data.
+
+## Gateway-to-database path
+
+The hourly report is sent over LoRa as a MeshCore text alert. The sensor's USB
+serial port is a CLI and does not stream the temperature report to the database
+host. The gateway side must receive the alert and forward it to the host over
+USB serial (or another interface).
+
+For database ingestion, use the sensor's public key as `device_id`, map that
+key to the configured sensor name, parse the temperature from the alert text,
+and record a receive timestamp. If the gateway exposes the MeshCore message
+timestamp, prefer it as the sensor report time; otherwise use the host's receive
+time.
+
+## Related code
+
+- [DS18B20 sensor, alert, and sleep logic](../examples/simple_sensor/main.cpp)
+- [Sensor alert delivery and ACL handling](../examples/simple_sensor/SensorMesh.cpp)
+- [`simple_secure_chat` gateway example](../examples/simple_secure_chat/main.cpp)
+- [Sensor build configuration](../variants/heltec_v3/platformio.ini)

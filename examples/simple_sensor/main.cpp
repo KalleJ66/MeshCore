@@ -1,13 +1,12 @@
 #include "SensorMesh.h"
+#ifdef DS18B20_PIN
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
-#ifndef DS18B20_PIN
-  #define DS18B20_PIN 4
-#endif
-
 OneWire oneWire(DS18B20_PIN);
 DallasTemperature ds18b20(&oneWire);
+static const uint32_t SENSOR_REPORT_INTERVAL_SECS = 60UL * 60UL;
+#endif
 
 #ifdef DISPLAY_CLASS
   #include "UITask.h"
@@ -17,37 +16,76 @@ DallasTemperature ds18b20(&oneWire);
 class MyMesh : public SensorMesh {
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables)
-     : SensorMesh(board, radio, ms, rng, rtc, tables), 
-       battery_data(12*24, 5*60),   // 24 hours worth of data, every 5 minutes
-       temp_data(12*24, 5*60)
+     : SensorMesh(board, radio, ms, rng, rtc, tables),
+       battery_data(12*24, 5*60)
+#ifdef DS18B20_PIN
+       , temp_data(12*24, 5*60)
+#endif
   {
+#ifdef DS18B20_PIN
     ds18b20.begin();
+#endif
   }
+
+#ifdef DS18B20_PIN
+  bool shouldEnterDeepSleep() {
+    if (!report_enqueued || hasPendingAlerts()) {
+      return false;
+    }
+    alertIf(false, hourly_report, LOW_PRI_ALERT, "");
+    return true;
+  }
+#endif
 
 protected:
   /* ========================== custom logic here ========================== */
-  Trigger low_batt, critical_batt, high_temp_alert;
-  TimeSeriesData  battery_data, temp_data;
+  Trigger low_batt, critical_batt;
+  TimeSeriesData battery_data;
+#ifdef DS18B20_PIN
+  Trigger high_temp_alert, hourly_report;
+  TimeSeriesData temp_data;
   float ds18b20_temperature = NAN;
+  bool report_enqueued = false;
+  bool recipient_warning_printed = false;
+#endif
 
   void onSensorDataRead() override {
     float batt_voltage = getVoltage(TELEM_CHANNEL_SELF);
+#ifdef DS18B20_PIN
     ds18b20.requestTemperatures();
     float tempC = ds18b20.getTempCByIndex(0);
 
-    // Kontrollera att sensorn svarar (-127 betyder felkoppling eller saknat motstånd)
     if (tempC != DEVICE_DISCONNECTED_C && tempC > -55.0f) {
       ds18b20_temperature = tempC;
       temp_data.recordData(getRTCClock(), tempC);
-      // Valfritt: Skicka ett högprioriterat larm om temperaturen överstiger 30 grader
-      alertIf(tempC > 30.0f, high_temp_alert, HIGH_PRI_ALERT, "Varning: Hog temperatur!");
+      alertIf(tempC > 30.0f, high_temp_alert, HIGH_PRI_ALERT, "High temperature warning");
+    } else {
+      alertIf(false, high_temp_alert, HIGH_PRI_ALERT, "");
     }
+
+    if (!report_enqueued) {
+      if (hasAlertRecipient(LOW_PRI_ALERT)) {
+        char report[64];
+        if (tempC != DEVICE_DISCONNECTED_C && tempC > -55.0f) {
+          snprintf(report, sizeof(report), "DS18B20: %.1f C", tempC);
+        } else {
+          strcpy(report, "DS18B20 sensor unavailable");
+        }
+        alertIf(true, hourly_report, LOW_PRI_ALERT, report);
+        report_enqueued = hourly_report.isTriggered();
+      } else if (!recipient_warning_printed) {
+        Serial.println("No alert-enabled ACL client; staying awake until one is configured.");
+        recipient_warning_printed = true;
+      }
+    }
+#endif
 
     battery_data.recordData(getRTCClock(), batt_voltage);   // record battery
     alertIf(batt_voltage < 3.4f, critical_batt, HIGH_PRI_ALERT, "Battery is critical!");
     alertIf(batt_voltage < 3.6f, low_batt, LOW_PRI_ALERT, "Battery is low");
   }
 
+#ifdef DS18B20_PIN
   float getTelemetryTemperature() override {
     if (!isnan(ds18b20_temperature)) {
       return ds18b20_temperature;
@@ -55,14 +93,18 @@ protected:
     return SensorMesh::getTelemetryTemperature();
   }
 
+#endif
+
   int querySeriesData(uint32_t start_secs_ago, uint32_t end_secs_ago, MinMaxAvg dest[], int max_num) override {
     int count = 0;
     if (count < max_num) {
       battery_data.calcMinMaxAvg(getRTCClock(), start_secs_ago, end_secs_ago, &dest[count++], TELEM_CHANNEL_SELF, LPP_VOLTAGE);
     }
+#ifdef DS18B20_PIN
     if (count < max_num) {
       temp_data.calcMinMaxAvg(getRTCClock(), start_secs_ago, end_secs_ago, &dest[count++], TELEM_CHANNEL_SELF, LPP_TEMPERATURE);
     }
+#endif
     return count;
   }
 
@@ -198,5 +240,11 @@ void loop() {
   rtc_clock.tick();
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
+#endif
+#ifdef DS18B20_PIN
+  if (the_mesh.shouldEnterDeepSleep()) {
+    Serial.println("Hourly report attempt finished; entering deep sleep.");
+    board.enterDeepSleep(SENSOR_REPORT_INTERVAL_SECS);
+  }
 #endif
 }
