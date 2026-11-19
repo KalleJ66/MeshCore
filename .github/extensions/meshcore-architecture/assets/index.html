@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MeshCore Architecture</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">SYSTEM DESIGN</p>
+        <h1>MeshCore Architecture</h1>
+      </div>
+      <nav class="view-tabs" aria-label="Diagram views">
+        <button type="button" data-view="overview" aria-pressed="true">Overview</button>
+        <button type="button" data-view="runtime" aria-pressed="false">Runtime</button>
+        <button type="button" data-view="build" aria-pressed="false">Build</button>
+      </nav>
+    </header>
+
+    <section class="legend" aria-label="Diagram legend">
+      <span><i class="dot app"></i>Applications</span>
+      <span><i class="dot core"></i>Core library</span>
+      <span><i class="dot transport"></i>Radio / transport</span>
+      <span><i class="dot platform"></i>Platform / board</span>
+    </section>
+
+    <div id="diagram" class="diagram" aria-live="polite">
+      <svg class="connections" viewBox="0 0 1200 680" aria-hidden="true">
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#64748b"></path>
+          </marker>
+        </defs>
+        <g class="line app-core">
+          <path d="M220 170 C220 225, 220 245, 220 278"></path>
+          <path d="M600 170 C600 225, 600 245, 600 278"></path>
+          <path d="M980 170 C980 225, 980 245, 980 278"></path>
+        </g>
+        <g class="line core-radio">
+          <path d="M600 420 C600 462, 600 478, 600 500"></path>
+        </g>
+        <g class="line radio-platform">
+          <path d="M600 570 C600 600, 600 610, 600 628"></path>
+        </g>
+        <g class="line bridges">
+          <path d="M430 350 C310 350, 300 350, 260 350"></path>
+          <path d="M770 350 C890 350, 900 350, 940 350"></path>
+        </g>
+      </svg>
+
+      <section class="layer applications" aria-labelledby="applications-title">
+        <h2 id="applications-title">Applications &amp; Clients</h2>
+        <div class="node-grid app-grid">
+          <article class="node app-node"><strong>Companion Radio</strong><small>BLE / USB / Wi-Fi UI</small></article>
+          <article class="node app-node"><strong>Repeater</strong><small>Flood routing + management</small></article>
+          <article class="node app-node"><strong>Room Server</strong><small>BBS + ACL data</small></article>
+        </div>
+      </section>
+
+      <section class="layer core" aria-labelledby="core-title">
+        <h2 id="core-title">MeshCore Core</h2>
+        <div class="core-grid">
+          <article class="node bridge-node"><strong>Bridge Interfaces</strong><small>ESP-NOW · Serial · Ethernet</small></article>
+          <article class="node core-node central">
+            <strong>Mesh</strong>
+            <small>Routing · Packet types · ACKs · Encryption</small>
+            <div class="internals">
+              <span>Dispatcher</span><span>Packet</span><span>Identity</span><span>MeshTables</span>
+            </div>
+          </article>
+          <article class="node bridge-node"><strong>Examples &amp; Helpers</strong><small>CLI · Sensors · UI · Storage</small></article>
+        </div>
+      </section>
+
+      <section class="layer transport" aria-labelledby="transport-title">
+        <h2 id="transport-title">Radio Transport</h2>
+        <article class="node radio-node">
+          <strong>RadioLib / Radio Interface</strong>
+          <small>LoRa TX/RX · CAD · SNR/RSSI · duty cycle</small>
+        </article>
+      </section>
+
+      <section class="layer platform" aria-labelledby="platform-title">
+        <h2 id="platform-title">Platforms &amp; Variants</h2>
+        <div class="node-grid platform-grid">
+          <article class="node platform-node"><strong>ESP32 / ESP32-C6</strong><small>Wi-Fi · BLE · OTA · Ethernet</small></article>
+          <article class="node platform-node"><strong>nRF52</strong><small>BLE · Low power · Flash FS</small></article>
+          <article class="node platform-node"><strong>RP2040 / STM32</strong><small>Serial · Sensors · displays</small></article>
+        </div>
+      </section>
+
+      <aside class="detail-panel" aria-label="Selected architecture detail">
+        <p class="eyebrow">FOCUS</p>
+        <h3 id="detail-title">Message journey</h3>
+        <p id="detail-text">Applications build and consume mesh packets. The core validates, encrypts, routes, and queues them; transport radios transmit and receive them across devices.</p>
+      </aside>
+    </div>
+  </main>
+  <script src="/diagram.js"></script>
+</body>
+</html>

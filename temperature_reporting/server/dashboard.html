@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MeshCore temperatures</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17212b; background: #f3f6f8; }
+    body { margin: 0 auto; max-width: 1100px; padding: 1.5rem; }
+    header, .panel { background: white; border-radius: 12px; box-shadow: 0 2px 12px #17212b12; padding: 1.25rem; }
+    header { margin-bottom: 1rem; }
+    h1 { margin: 0 0 .4rem; font-size: 1.6rem; }
+    p { margin: .25rem 0; color: #526170; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
+    select, button { border: 1px solid #c8d1d8; border-radius: 6px; background: white; padding: .55rem .7rem; font: inherit; }
+    button { cursor: pointer; }
+    .panel { margin-bottom: 1rem; }
+    #chart { display: block; width: 100%; height: auto; min-height: 220px; }
+    .grid { stroke: #dce3e8; stroke-width: 1; }
+    .axis-label { fill: #526170; font-size: 12px; }
+    #line { fill: none; stroke: #087e8b; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+    #points circle { fill: #087e8b; stroke: white; stroke-width: 2; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: .65rem; border-bottom: 1px solid #e6ebef; text-align: left; white-space: nowrap; }
+    th { color: #526170; font-size: .85rem; }
+    #status { min-height: 1.4em; }
+    @media (max-width: 600px) { body { padding: .75rem; } header, .panel { padding: .9rem; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>MeshCore temperatures</h1>
+    <p>Hourly DS18B20 reports received by the gateway.</p>
+    <div class="controls">
+      <label for="device">Sensor</label>
+      <select id="device"><option value="">All sensors</option></select>
+      <button id="refresh" type="button">Refresh</button>
+      <span id="status" role="status"></span>
+    </div>
+  </header>
+  <section class="panel" aria-label="Temperature chart">
+    <svg id="chart" viewBox="0 0 960 360" role="img" aria-label="Temperature readings over time">
+      <g id="axes"></g>
+      <polyline id="line" points=""></polyline>
+      <g id="points"></g>
+    </svg>
+  </section>
+  <section class="panel">
+    <h2>Recent reports</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Received</th><th>Sensor</th><th>Temperature</th><th>Status</th></tr></thead>
+        <tbody id="readings"></tbody>
+      </table>
+    </div>
+  </section>
+  <script>
+    const deviceSelect = document.querySelector("#device");
+    const statusText = document.querySelector("#status");
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    function svgElement(tag, attributes, text) {
+      const element = document.createElementNS(SVG_NS, tag);
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+      if (text !== undefined) element.textContent = text;
+      return element;
+    }
+
+    function formatTime(value) {
+      return new Date(value).toLocaleString();
+    }
+
+    async function loadDevices() {
+      const response = await fetch("/api/devices");
+      if (!response.ok) throw new Error(`Could not load sensors (HTTP ${response.status})`);
+      const devices = await response.json();
+      const selected = deviceSelect.value;
+      deviceSelect.replaceChildren(new Option("All sensors", ""));
+      for (const device of devices) {
+        const option = new Option(`${device.sensor_name} · ${device.device_id.slice(0, 12)}`, device.device_id);
+        deviceSelect.add(option);
+      }
+      if (devices.some(device => device.device_id === selected)) deviceSelect.value = selected;
+    }
+
+    function drawChart(readings) {
+      const axes = document.querySelector("#axes");
+      const line = document.querySelector("#line");
+      const points = document.querySelector("#points");
+      axes.replaceChildren();
+      points.replaceChildren();
+      line.setAttribute("points", "");
+
+      const values = readings
+        .filter(row => row.temperature_c !== null)
+        .slice()
+        .reverse()
+        .map(row => ({ time: Date.parse(row.received_at), temperature: row.temperature_c }));
+      if (!values.length) {
+        axes.append(svgElement("text", { x: 480, y: 180, "text-anchor": "middle", class: "axis-label" }, "No temperature readings yet"));
+        return;
+      }
+
+      const width = 960, height = 360, left = 64, right = 24, top = 24, bottom = 54;
+      const minTime = Math.min(...values.map(point => point.time));
+      const maxTime = Math.max(...values.map(point => point.time));
+      const rawMin = Math.min(...values.map(point => point.temperature));
+      const rawMax = Math.max(...values.map(point => point.temperature));
+      const padding = Math.max((rawMax - rawMin) * 0.15, 1);
+      const minTemp = rawMin - padding, maxTemp = rawMax + padding;
+      const x = time => left + (maxTime === minTime ? 0.5 : (time - minTime) / (maxTime - minTime)) * (width - left - right);
+      const y = temperature => top + (maxTemp - temperature) / (maxTemp - minTemp) * (height - top - bottom);
+
+      for (let tick = 0; tick <= 4; tick++) {
+        const value = minTemp + (maxTemp - minTemp) * tick / 4;
+        const position = y(value);
+        axes.append(svgElement("line", { x1: left, y1: position, x2: width - right, y2: position, class: "grid" }));
+        axes.append(svgElement("text", { x: left - 10, y: position + 4, "text-anchor": "end", class: "axis-label" }, `${value.toFixed(1)} °C`));
+      }
+      axes.append(svgElement("text", { x: left, y: height - 14, class: "axis-label" }, formatTime(new Date(minTime).toISOString())));
+      if (maxTime !== minTime) {
+        axes.append(svgElement("text", { x: width - right, y: height - 14, "text-anchor": "end", class: "axis-label" }, formatTime(new Date(maxTime).toISOString())));
+      }
+      line.setAttribute("points", values.map(point => `${x(point.time)},${y(point.temperature)}`).join(" "));
+      for (const point of values) {
+        points.append(svgElement("circle", { cx: x(point.time), cy: y(point.temperature), r: 4 }));
+      }
+    }
+
+    async function refresh() {
+      statusText.textContent = "Loading…";
+      try {
+        await loadDevices();
+        const params = new URLSearchParams({ limit: "500" });
+        if (deviceSelect.value) params.set("device_id", deviceSelect.value);
+        const response = await fetch(`/api/readings?${params}`);
+        if (!response.ok) throw new Error(`Could not load readings (HTTP ${response.status})`);
+        const readings = await response.json();
+        drawChart(readings);
+        const body = document.querySelector("#readings");
+        body.replaceChildren();
+        for (const row of readings.slice(0, 50)) {
+          const tr = document.createElement("tr");
+          for (const value of [
+            formatTime(row.received_at),
+            row.sensor_name,
+            row.temperature_c === null ? "—" : `${row.temperature_c.toFixed(1)} °C`,
+            row.status
+          ]) {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            tr.append(cell);
+          }
+          body.append(tr);
+        }
+        statusText.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      } catch (error) {
+        statusText.textContent = error instanceof Error ? error.message : "Could not load data";
+      }
+    }
+
+    document.querySelector("#refresh").addEventListener("click", refresh);
+    deviceSelect.addEventListener("change", refresh);
+    refresh();
+    setInterval(refresh, 60000);
+  </script>
+</body>
+</html>

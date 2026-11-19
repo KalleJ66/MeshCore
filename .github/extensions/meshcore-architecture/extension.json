@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "meshcore-architecture",
+      "displayName": "MeshCore Architecture",
+      "description": "Interactive architectural diagram of the MeshCore firmware, applications, radio stack, and build variants.",
+      "actions": [
+        {
+          "name": "set_view",
+          "description": "Select an architectural view.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "view": {
+                "type": "string",
+                "enum": ["overview", "runtime", "build"]
+              }
+            },
+            "required": ["view"]
+          }
+        },
+        {
+          "name": "reset_view",
+          "description": "Reset the diagram to the overview view."
+        }
+      ]
+    }
+  ]
+}

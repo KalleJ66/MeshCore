@@ -129,9 +129,14 @@ USB serial (or another interface).
 
 For database ingestion, use the sensor's public key as `device_id`, map that
 key to the configured sensor name, parse the temperature from the alert text,
-and record a receive timestamp. If the gateway exposes the MeshCore message
-timestamp, prefer it as the sensor report time; otherwise use the host's receive
-time.
+and record a receive timestamp. The `simple_secure_chat` serial output does not
+include the sensor's original report timestamp, so the included application
+uses the server's receive time.
+
+The repository includes a Raspberry Pi serial collector and a Docker-deployed
+Vultr API, PostgreSQL database, and dashboard. See the
+[temperature reporting application guide](../temperature_reporting/README.md)
+for installation, configuration, and operation.
 
 ## Related code
 

@@ -1,0 +1,20 @@
+[Unit]
+Description=MeshCore temperature report collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=meshcore-temperature
+SupplementaryGroups=dialout
+EnvironmentFile=/etc/meshcore-temperature.env
+ExecStart=/opt/meshcore-temperature/venv/bin/python /opt/meshcore-temperature/collector.py
+Restart=on-failure
+RestartSec=10
+StateDirectory=meshcore-temperature
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
