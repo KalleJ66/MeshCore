@@ -23,8 +23,14 @@ import serial
 
 LOG = logging.getLogger("temperature_collector")
 MESSAGE_HEADER = re.compile(r"^\((?:DIRECT|FLOOD)\) MSG -> from (.+)$")
-TEMPERATURE_MESSAGE = re.compile(r"^DS18B20:\s*(-?(?:\d+(?:\.\d*)?|\.\d+))\s*C$")
-UNAVAILABLE_MESSAGE = "DS18B20 sensor unavailable"
+TEMPERATURE_MESSAGE = re.compile(
+    r"^DS18B20:\s*(-?(?:\d+(?:\.\d*)?|\.\d+))\s*C"
+    r"(?:;\s*Battery:\s*((?:\d+(?:\.\d*)?|\.\d+))\s*V)?$"
+)
+UNAVAILABLE_MESSAGE = re.compile(
+    r"^DS18B20 sensor unavailable"
+    r"(?:;\s*Battery:\s*((?:\d+(?:\.\d*)?|\.\d+))\s*V)?$"
+)
 DEVICE_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 RETRYABLE_HTTP_STATUSES = {408, 425, 429}
 
@@ -131,11 +137,27 @@ class MessageParser:
             if not math.isfinite(temperature_c) or not -55 <= temperature_c <= 125:
                 LOG.error("Ignoring out-of-range DS18B20 temperature: %s", line)
                 return None
+            battery_voltage = (
+                float(temperature_match.group(2))
+                if temperature_match.group(2) is not None
+                else None
+            )
             status = "ok"
-        elif line == UNAVAILABLE_MESSAGE:
-            temperature_c = None
-            status = "unavailable"
         else:
+            unavailable_match = UNAVAILABLE_MESSAGE.fullmatch(line)
+            if unavailable_match is None:
+                return None
+            temperature_c = None
+            battery_voltage = (
+                float(unavailable_match.group(1))
+                if unavailable_match.group(1) is not None
+                else None
+            )
+            status = "unavailable"
+        if battery_voltage is not None and (
+            not math.isfinite(battery_voltage) or not 0 < battery_voltage <= 10
+        ):
+            LOG.error("Ignoring report with out-of-range battery voltage: %s", line)
             return None
 
         device_id = self._device_map.get(sender)
@@ -151,6 +173,7 @@ class MessageParser:
             "device_id": device_id,
             "sensor_name": sender,
             "temperature_c": temperature_c,
+            "battery_voltage": battery_voltage,
             "status": status,
             "message": line,
         }

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS temperature_readings (
     device_id CHAR(64) NOT NULL,
     sensor_name VARCHAR(64) NOT NULL,
     temperature_c DOUBLE PRECISION,
+    battery_voltage DOUBLE PRECISION,
     status VARCHAR(16) NOT NULL CHECK (status IN ('ok', 'unavailable')),
     message VARCHAR(160) NOT NULL,
     received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -43,6 +44,10 @@ CREATE TABLE IF NOT EXISTS temperature_readings (
 CREATE INDEX IF NOT EXISTS temperature_readings_device_time
     ON temperature_readings (device_id, received_at DESC)
 """,
+"""
+ALTER TABLE temperature_readings
+ADD COLUMN IF NOT EXISTS battery_voltage DOUBLE PRECISION
+""",
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -55,6 +60,7 @@ class ReadingInput(BaseModel):
     device_id: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
     sensor_name: str = Field(min_length=1, max_length=64)
     temperature_c: float | None = Field(default=None, ge=-55, le=125)
+    battery_voltage: float | None = Field(default=None, gt=0, le=10)
     status: Literal["ok", "unavailable"]
     message: str = Field(min_length=1, max_length=160)
 
@@ -149,11 +155,11 @@ def create_reading(reading: ReadingInput) -> ReadingOutput:
         row = connection.execute(
             """
             INSERT INTO temperature_readings
-                (event_id, device_id, sensor_name, temperature_c, status, message)
-            VALUES (%s, %s, %s, %s, %s, %s)
+                (event_id, device_id, sensor_name, temperature_c, battery_voltage, status, message)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (event_id) DO UPDATE
                 SET event_id = EXCLUDED.event_id
-            RETURNING id, device_id, sensor_name, temperature_c, status,
+            RETURNING id, device_id, sensor_name, temperature_c, battery_voltage, status,
                       event_id, message, received_at
             """,
             (
@@ -161,6 +167,7 @@ def create_reading(reading: ReadingInput) -> ReadingOutput:
                 reading.device_id,
                 reading.sensor_name,
                 reading.temperature_c,
+                reading.battery_voltage,
                 reading.status,
                 reading.message,
             ),
@@ -179,7 +186,7 @@ def list_readings(
         if device_id is None:
             rows = connection.execute(
                 """
-                SELECT id, device_id, sensor_name, temperature_c, status,
+                SELECT id, device_id, sensor_name, temperature_c, battery_voltage, status,
                        event_id, message, received_at
                 FROM temperature_readings
                 ORDER BY received_at DESC
@@ -190,7 +197,7 @@ def list_readings(
         else:
             rows = connection.execute(
                 """
-                SELECT id, device_id, sensor_name, temperature_c, status,
+                SELECT id, device_id, sensor_name, temperature_c, battery_voltage, status,
                        event_id, message, received_at
                 FROM temperature_readings
                 WHERE device_id = %s

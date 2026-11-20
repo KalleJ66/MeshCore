@@ -15,11 +15,11 @@
     select, button { border: 1px solid #c8d1d8; border-radius: 6px; background: white; padding: .55rem .7rem; font: inherit; }
     button { cursor: pointer; }
     .panel { margin-bottom: 1rem; }
-    #chart { display: block; width: 100%; height: auto; min-height: 220px; }
+    .reading-chart { display: block; width: 100%; height: auto; min-height: 220px; }
     .grid { stroke: #dce3e8; stroke-width: 1; }
     .axis-label { fill: #526170; font-size: 12px; }
-    #line { fill: none; stroke: #087e8b; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
-    #points circle { fill: #087e8b; stroke: white; stroke-width: 2; }
+    .chart-line { fill: none; stroke: #087e8b; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+    .chart-points circle { fill: #087e8b; stroke: white; stroke-width: 2; }
     .table-wrap { overflow-x: auto; }
     table { border-collapse: collapse; width: 100%; }
     th, td { padding: .65rem; border-bottom: 1px solid #e6ebef; text-align: left; white-space: nowrap; }
@@ -31,7 +31,7 @@
 <body>
   <header>
     <h1>MeshCore temperatures</h1>
-    <p>Hourly DS18B20 reports received by the gateway.</p>
+    <p>Hourly DS18B20 and board battery reports received by the gateway.</p>
     <div class="controls">
       <label for="device">Sensor</label>
       <select id="device"><option value="">All sensors</option></select>
@@ -40,17 +40,26 @@
     </div>
   </header>
   <section class="panel" aria-label="Temperature chart">
-    <svg id="chart" viewBox="0 0 960 360" role="img" aria-label="Temperature readings over time">
-      <g id="axes"></g>
-      <polyline id="line" points=""></polyline>
-      <g id="points"></g>
+    <h2>Temperature</h2>
+    <svg id="temperature-chart" class="reading-chart" viewBox="0 0 960 360" role="img" aria-label="Temperature readings over time">
+      <g class="axes"></g>
+      <polyline class="chart-line" points=""></polyline>
+      <g class="chart-points"></g>
+    </svg>
+  </section>
+  <section class="panel" aria-label="Battery voltage chart">
+    <h2>Battery voltage</h2>
+    <svg id="battery-chart" class="reading-chart" viewBox="0 0 960 360" role="img" aria-label="Battery voltage readings over time">
+      <g class="axes"></g>
+      <polyline class="chart-line" points=""></polyline>
+      <g class="chart-points"></g>
     </svg>
   </section>
   <section class="panel">
     <h2>Recent reports</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Received</th><th>Sensor</th><th>Temperature</th><th>Status</th></tr></thead>
+        <thead><tr><th>Received</th><th>Sensor</th><th>Temperature</th><th>Battery</th><th>Status</th></tr></thead>
         <tbody id="readings"></tbody>
       </table>
     </div>
@@ -84,47 +93,49 @@
       if (devices.some(device => device.device_id === selected)) deviceSelect.value = selected;
     }
 
-    function drawChart(readings) {
-      const axes = document.querySelector("#axes");
-      const line = document.querySelector("#line");
-      const points = document.querySelector("#points");
+    function drawChart(readings, chartId, field, unit) {
+      const chart = document.querySelector(`#${chartId}`);
+      const axes = chart.querySelector(".axes");
+      const line = chart.querySelector(".chart-line");
+      const points = chart.querySelector(".chart-points");
       axes.replaceChildren();
       points.replaceChildren();
       line.setAttribute("points", "");
 
       const values = readings
-        .filter(row => row.temperature_c !== null)
+        .filter(row => row[field] !== null)
         .slice()
         .reverse()
-        .map(row => ({ time: Date.parse(row.received_at), temperature: row.temperature_c }));
+        .map(row => ({ time: Date.parse(row.received_at), value: row[field] }));
       if (!values.length) {
-        axes.append(svgElement("text", { x: 480, y: 180, "text-anchor": "middle", class: "axis-label" }, "No temperature readings yet"));
+        axes.append(svgElement("text", { x: 480, y: 180, "text-anchor": "middle", class: "axis-label" }, `No ${unit} readings yet`));
         return;
       }
 
       const width = 960, height = 360, left = 64, right = 24, top = 24, bottom = 54;
       const minTime = Math.min(...values.map(point => point.time));
       const maxTime = Math.max(...values.map(point => point.time));
-      const rawMin = Math.min(...values.map(point => point.temperature));
-      const rawMax = Math.max(...values.map(point => point.temperature));
-      const padding = Math.max((rawMax - rawMin) * 0.15, 1);
-      const minTemp = rawMin - padding, maxTemp = rawMax + padding;
+      const rawMin = Math.min(...values.map(point => point.value));
+      const rawMax = Math.max(...values.map(point => point.value));
+      const minimumPadding = field === "battery_voltage" ? 0.05 : 1;
+      const padding = Math.max((rawMax - rawMin) * 0.15, minimumPadding);
+      const minValue = rawMin - padding, maxValue = rawMax + padding;
       const x = time => left + (maxTime === minTime ? 0.5 : (time - minTime) / (maxTime - minTime)) * (width - left - right);
-      const y = temperature => top + (maxTemp - temperature) / (maxTemp - minTemp) * (height - top - bottom);
+      const y = value => top + (maxValue - value) / (maxValue - minValue) * (height - top - bottom);
 
       for (let tick = 0; tick <= 4; tick++) {
-        const value = minTemp + (maxTemp - minTemp) * tick / 4;
-        const position = y(value);
+        const tickValue = minValue + (maxValue - minValue) * tick / 4;
+        const position = y(tickValue);
         axes.append(svgElement("line", { x1: left, y1: position, x2: width - right, y2: position, class: "grid" }));
-        axes.append(svgElement("text", { x: left - 10, y: position + 4, "text-anchor": "end", class: "axis-label" }, `${value.toFixed(1)} °C`));
+        axes.append(svgElement("text", { x: left - 10, y: position + 4, "text-anchor": "end", class: "axis-label" }, `${tickValue.toFixed(2)} ${unit}`));
       }
       axes.append(svgElement("text", { x: left, y: height - 14, class: "axis-label" }, formatTime(new Date(minTime).toISOString())));
       if (maxTime !== minTime) {
         axes.append(svgElement("text", { x: width - right, y: height - 14, "text-anchor": "end", class: "axis-label" }, formatTime(new Date(maxTime).toISOString())));
       }
-      line.setAttribute("points", values.map(point => `${x(point.time)},${y(point.temperature)}`).join(" "));
+      line.setAttribute("points", values.map(point => `${x(point.time)},${y(point.value)}`).join(" "));
       for (const point of values) {
-        points.append(svgElement("circle", { cx: x(point.time), cy: y(point.temperature), r: 4 }));
+        points.append(svgElement("circle", { cx: x(point.time), cy: y(point.value), r: 4 }));
       }
     }
 
@@ -137,7 +148,8 @@
         const response = await fetch(`/api/readings?${params}`);
         if (!response.ok) throw new Error(`Could not load readings (HTTP ${response.status})`);
         const readings = await response.json();
-        drawChart(readings);
+        drawChart(readings, "temperature-chart", "temperature_c", "°C");
+        drawChart(readings, "battery-chart", "battery_voltage", "V");
         const body = document.querySelector("#readings");
         body.replaceChildren();
         for (const row of readings.slice(0, 50)) {
@@ -146,6 +158,7 @@
             formatTime(row.received_at),
             row.sensor_name,
             row.temperature_c === null ? "—" : `${row.temperature_c.toFixed(1)} °C`,
+            row.battery_voltage === null ? "—" : `${row.battery_voltage.toFixed(2)} V`,
             row.status
           ]) {
             const cell = document.createElement("td");

@@ -18,13 +18,15 @@ class ReadingInputTests(unittest.TestCase):
                 "device_id": "A" * 64,
                 "sensor_name": "greenhouse-01",
                 "temperature_c": 23.4,
+                "battery_voltage": 3.91,
                 "status": "ok",
-                "message": "DS18B20: 23.4 C",
+                "message": "DS18B20: 23.4 C; Battery: 3.91 V",
             }
         )
 
         self.assertEqual(reading.device_id, "a" * 64)
         self.assertEqual(reading.temperature_c, 23.4)
+        self.assertEqual(reading.battery_voltage, 3.91)
 
     def test_accepts_unavailable_sensor_without_temperature(self) -> None:
         reading = ReadingInput.model_validate(
@@ -33,12 +35,28 @@ class ReadingInputTests(unittest.TestCase):
                 "device_id": "a" * 64,
                 "sensor_name": "greenhouse-01",
                 "temperature_c": None,
+                "battery_voltage": 3.75,
                 "status": "unavailable",
-                "message": "DS18B20 sensor unavailable",
+                "message": "DS18B20 sensor unavailable; Battery: 3.75 V",
             }
         )
 
         self.assertIsNone(reading.temperature_c)
+        self.assertEqual(reading.battery_voltage, 3.75)
+
+    def test_accepts_legacy_report_without_battery_voltage(self) -> None:
+        reading = ReadingInput.model_validate(
+            {
+                "event_id": str(uuid4()),
+                "device_id": "a" * 64,
+                "sensor_name": "greenhouse-01",
+                "temperature_c": 23.4,
+                "status": "ok",
+                "message": "DS18B20: 23.4 C",
+            }
+        )
+
+        self.assertIsNone(reading.battery_voltage)
 
     def test_rejects_status_and_temperature_mismatch(self) -> None:
         with self.assertRaises(ValidationError):
@@ -48,6 +66,7 @@ class ReadingInputTests(unittest.TestCase):
                     "device_id": "a" * 64,
                     "sensor_name": "greenhouse-01",
                     "temperature_c": None,
+                    "battery_voltage": None,
                     "status": "ok",
                     "message": "DS18B20: 23.4 C",
                 }
@@ -61,9 +80,24 @@ class ReadingInputTests(unittest.TestCase):
                     "device_id": "a" * 64,
                     "sensor_name": "greenhouse-01",
                     "temperature_c": 23.4,
+                    "battery_voltage": None,
                     "status": "ok",
                     "message": "DS18B20: 23.4 C",
                     "password": "not-allowed",
+                }
+            )
+
+    def test_rejects_out_of_range_battery_voltage(self) -> None:
+        with self.assertRaises(ValidationError):
+            ReadingInput.model_validate(
+                {
+                    "event_id": str(uuid4()),
+                    "device_id": "a" * 64,
+                    "sensor_name": "greenhouse-01",
+                    "temperature_c": 23.4,
+                    "battery_voltage": 12,
+                    "status": "ok",
+                    "message": "DS18B20: 23.4 C; Battery: 12.00 V",
                 }
             )
 

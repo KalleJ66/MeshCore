@@ -14,14 +14,21 @@ queue finishes. High-temperature and battery warnings use high-priority alerts.
 The report text is similar to:
 
 ```text
-DS18B20: 23.4 C
+DS18B20: 23.4 C; Battery: 3.91 V
 ```
 
 If the sensor is disconnected, it reports:
 
 ```text
-DS18B20 sensor unavailable
+DS18B20 sensor unavailable; Battery: 3.91 V
 ```
+
+The battery voltage is the sensor board's battery reading, formatted in volts
+to two decimal places. The gateway collector stores it alongside temperature;
+the web application shows separate temperature and battery-voltage plots.
+For an existing deployment, update the sensor firmware, Raspberry Pi collector,
+and Vultr service as described in the
+[application update instructions](../temperature_reporting/README.md#update-an-existing-sensor-deployment).
 
 An alert is acknowledged by the recipient when possible. The low-priority
 hourly report makes one attempt per eligible ACL client; if no acknowledgement
@@ -98,7 +105,7 @@ example:
 
 ```text
 (DIRECT) MSG -> from greenhouse-01
-   DS18B20: 23.4 C
+   DS18B20: 23.4 C; Battery: 3.91 V
 ```
 
 To receive reports:
@@ -128,10 +135,10 @@ host. The gateway side must receive the alert and forward it to the host over
 USB serial (or another interface).
 
 For database ingestion, use the sensor's public key as `device_id`, map that
-key to the configured sensor name, parse the temperature from the alert text,
-and record a receive timestamp. The `simple_secure_chat` serial output does not
-include the sensor's original report timestamp, so the included application
-uses the server's receive time.
+key to the configured sensor name, parse both temperature and battery voltage
+from the alert text, and record a receive timestamp. The
+`simple_secure_chat` serial output does not include the sensor's original
+report timestamp, so the included application uses the server's receive time.
 
 The repository includes a Raspberry Pi serial collector and a Docker-deployed
 Vultr API, PostgreSQL database, and dashboard. See the

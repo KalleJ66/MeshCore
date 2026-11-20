@@ -66,8 +66,16 @@ protected:
     if (!report_enqueued) {
       if (hasAlertRecipient(LOW_PRI_ALERT)) {
         char report[64];
-        if (tempC != DEVICE_DISCONNECTED_C && tempC > -55.0f) {
+        bool has_temperature = tempC != DEVICE_DISCONNECTED_C && tempC > -55.0f;
+        bool has_battery_voltage = batt_voltage > 0.0f && batt_voltage <= 10.0f;
+        if (has_temperature && has_battery_voltage) {
+          snprintf(report, sizeof(report), "DS18B20: %.1f C; Battery: %.2f V",
+                   tempC, batt_voltage);
+        } else if (has_temperature) {
           snprintf(report, sizeof(report), "DS18B20: %.1f C", tempC);
+        } else if (has_battery_voltage) {
+          snprintf(report, sizeof(report), "DS18B20 sensor unavailable; Battery: %.2f V",
+                   batt_voltage);
         } else {
           strcpy(report, "DS18B20 sensor unavailable");
         }
