@@ -81,6 +81,50 @@ website already uses those ports, configure its existing HTTPS reverse proxy
 to route a subdomain to the `api` container on port 8000 instead of starting
 the included Caddy service; do not expose the API directly to the Internet.
 
+### Use an existing host Nginx reverse proxy
+
+For the Vultr host's Nginx installation, use the included
+[`temperature.kallej.com.conf`](./server/temperature.kallej.com.conf) as a
+starting configuration. It proxies the dedicated `temperature.kallej.com`
+hostname to the API on localhost; it does not change the existing `kallej.com`
+or Node-RED site.
+
+In `compose.yml`, remove the `caddy` service and its `caddy_data` and
+`caddy_config` volumes. Add this to the `api` service so the API is reachable
+only from the Vultr host, not directly from the Internet:
+
+```yaml
+    ports:
+      - "127.0.0.1:8000:8000"
+```
+
+Then start the stack and test the local API:
+
+```sh
+sudo docker compose up -d --build
+curl http://127.0.0.1:8000/api/health
+```
+
+After confirming DNS for `temperature.kallej.com` points to this server, copy
+the Nginx config into place and reload Nginx:
+
+```sh
+sudo install -m 0644 temperature.kallej.com.conf /etc/nginx/conf.d/temperature.kallej.com.conf
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+The included config initially listens on HTTP so Certbot can add HTTPS for the
+new subdomain without disturbing the existing site's certificate:
+
+```sh
+sudo certbot --nginx -d temperature.kallej.com
+```
+
+Once Certbot succeeds, open `https://temperature.kallej.com/`. The dashboard
+and read-only API are public by default; only ingestion requires the API
+token.
+
 The API requires `Authorization: Bearer <API_TOKEN>` for report ingestion.
 `GET /api/health` checks service/database availability. `GET /api/readings`
 returns recent records and `GET /api/devices` lists sensors seen by the

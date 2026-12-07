@@ -30,6 +30,87 @@ For an existing deployment, update the sensor firmware, Raspberry Pi collector,
 and Vultr service as described in the
 [application update instructions](../temperature_reporting/README.md#update-an-existing-sensor-deployment).
 
+## Connect the DS18B20 to the WSL3
+
+The `Heltec_WSL3_ds18b20` build configures **GPIO4** as the DS18B20 1-Wire data
+pin. Connect the sensor as a powered, three-wire device:
+
+```text
+Heltec WSL3 3V3  -------------------- DS18B20 VDD
+                     |
+                    4.7 kOhm
+                     |
+Heltec WSL3 GPIO4 ------------------- DS18B20 DQ / DATA
+
+Heltec WSL3 GND  -------------------- DS18B20 GND
+```
+
+Install one **4.7 kOhm pull-up resistor** between GPIO4/DQ and 3.3 V. Place it
+near the WSL3 end of the cable. The GPIO is 3.3 V logic: power the sensor from
+the board's **3V3** pin, never connect the data line to 5 V, and connect sensor
+ground to board ground. Do not rely on the firmware's internal pull-up in place
+of the external resistor.
+
+Check the markings or datasheet for the specific probe before wiring it. Lead
+colors are not standardized. Many waterproof probes use red for VDD, black for
+ground, and yellow or white for data, but confirm rather than assuming. For a
+bare TO-92 DS18B20, identify the pins from its datasheet and package orientation;
+do not infer the pinout from a waterproof probe's wire colors.
+
+### Test the sensor from the serial CLI
+
+With the `Heltec_WSL3_ds18b20` firmware running, open its USB serial port at
+115200 baud and send:
+
+```text
+get ds18b20
+```
+
+The reply reports the number of 1-Wire devices found, the first device's ROM
+address, and its current temperature, for example:
+
+```text
+1-Wire=1 ROM=28FF641D8A1604A3 temp=23.4 C
+```
+
+`No 1-Wire devices found on GPIO4` means the bus scan found no device. A reply
+ending in `read failed` means a device was found but its temperature could not
+be read; check the wiring, power, and pull-up. The command performs a fresh
+temperature conversion, so allow up to about a second for its reply. It is
+available only in the DS18B20 build.
+
+### Cable length and routing
+
+There is **no single guaranteed maximum cable length** for a DS18B20 1-Wire
+connection. Reliable length depends on cable capacitance and resistance,
+pull-up value, topology, connectors, electrical noise, and the timing margin of
+the software and board. The sensor's theoretical communication limit is not a
+promise that a particular long cable will work with this WSL3 wiring.
+
+For this simple GPIO4 setup, use **5 m (about 16 ft) as a conservative
+recommended maximum** for an uncomplicated installation, not as a hard
+electrical limit. Longer leads may work, but are not guaranteed; test the
+complete cable and installation before relying on them. Runs around 10 m or
+more should be treated as a long-line design: use suitable twisted-pair cable,
+keep the bus as a single trunk with short stubs rather than a star, place the
+pull-up at the board end, and check signal integrity. If readings are
+intermittent, shorten the lead or use a properly designed 1-Wire line driver
+or remote sensor interface rather than arbitrarily lowering the pull-up value.
+
+For longer runs, a practical starting point is a twisted pair for DATA and
+GND, with another conductor or pair for 3V3 and its ground return. Keep the
+cable away from switching supplies, motors, relay wiring, and the LoRa antenna
+and feed line. Avoid loose breadboard connections and unterminated branches.
+Outdoor cable runs need appropriate protection against moisture, ESD, and
+surges; do not run an exposed sensor cable into the board without considering
+those risks.
+
+Before deploying, test the actual cable at its full installed length. Confirm
+that the sensor is detected and returns plausible readings repeatedly, including
+while the radio transmits and at the expected battery voltage. A sensor that
+works on a short bench cable is not proof that a longer field cable is
+reliable.
+
 An alert is acknowledged by the recipient when possible. The low-priority
 hourly report makes one attempt per eligible ACL client; if no acknowledgement
 arrives, the alert timeout expires and the device still sleeps. Keep the

@@ -117,6 +117,40 @@ protected:
   }
 
   bool handleCustomCommand(uint32_t sender_timestamp, char* command, char* reply) override {
+#ifdef DS18B20_PIN
+    if (sender_timestamp == 0 && strcmp(command, "get ds18b20") == 0) {
+      uint8_t device_count = ds18b20.getDeviceCount();
+      if (device_count == 0) {
+        snprintf(reply, 160, "No 1-Wire devices found on GPIO%d", DS18B20_PIN);
+        return true;
+      }
+
+      DeviceAddress address;
+      if (!ds18b20.getAddress(address, 0)) {
+        snprintf(reply, 160, "Found %u 1-Wire device(s), but could not read ROM",
+                 (unsigned)device_count);
+        return true;
+      }
+
+      char address_hex[17];
+      for (uint8_t i = 0; i < sizeof(address); i++) {
+        snprintf(address_hex + i * 2, sizeof(address_hex) - i * 2, "%02X", address[i]);
+      }
+
+      ds18b20.requestTemperatures();
+      float tempC = ds18b20.getTempC(address);
+      if (tempC == DEVICE_DISCONNECTED_C) {
+        snprintf(reply, 160, "1-Wire=%u ROM=%s read failed", (unsigned)device_count, address_hex);
+      } else if (tempC < -55.0f || tempC > 125.0f) {
+        snprintf(reply, 160, "1-Wire=%u ROM=%s invalid temp=%.1f C",
+                 (unsigned)device_count, address_hex, tempC);
+      } else {
+        snprintf(reply, 160, "1-Wire=%u ROM=%s temp=%.1f C",
+                 (unsigned)device_count, address_hex, tempC);
+      }
+      return true;
+    }
+#endif
     if (strcmp(command, "magic") == 0) {    // example 'custom' command handling
       strcpy(reply, "**Magic now done**");
       return true;   // handled
