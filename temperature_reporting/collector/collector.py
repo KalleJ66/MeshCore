@@ -23,9 +23,16 @@ import serial
 
 LOG = logging.getLogger("temperature_collector")
 MESSAGE_HEADER = re.compile(r"^\((?:DIRECT|FLOOD)\) MSG -> from (.+)$")
-TEMPERATURE_MESSAGE = re.compile(
-    r"^DS18B20:\s*(-?(?:\d+(?:\.\d*)?|\.\d+))\s*C"
-    r"(?:;\s*Battery:\s*((?:\d+(?:\.\d*)?|\.\d+))\s*V)?$"
+TEMPERATURE_LIST_MESSAGE = re.compile(
+    r"^DS18B20:\s*(?P<readings>[^;]+?)"
+    r"(?:;\s*Battery:\s*(?P<battery>(?:\d+(?:\.\d*)?|\.\d+))\s*V)?$"
+)
+NAMED_TEMPERATURE = re.compile(
+    r"^(?P<name>[A-Za-z0-9_-]{1,12})="
+    r"(?:(?P<temperature>-?(?:\d+(?:\.\d*)?|\.\d+))\s*C|unavailable)$"
+)
+LEGACY_TEMPERATURE = re.compile(
+    r"^(?P<temperature>-?(?:\d+(?:\.\d*)?|\.\d+))\s*C$"
 )
 UNAVAILABLE_MESSAGE = re.compile(
     r"^DS18B20 sensor unavailable"
@@ -119,7 +126,7 @@ class MessageParser:
         self._device_map = device_map
         self._pending_sender: str | None = None
 
-    def feed(self, line: str) -> dict[str, Any] | None:
+    def feed(self, line: str) -> list[dict[str, Any]] | None:
         line = line.strip()
         header = MESSAGE_HEADER.fullmatch(line)
         if header:
@@ -131,34 +138,61 @@ class MessageParser:
         if sender is None:
             return None
 
-        temperature_match = TEMPERATURE_MESSAGE.fullmatch(line)
-        if temperature_match:
-            temperature_c = float(temperature_match.group(1))
-            if not math.isfinite(temperature_c) or not -55 <= temperature_c <= 125:
-                LOG.error("Ignoring out-of-range DS18B20 temperature: %s", line)
-                return None
-            battery_voltage = (
-                float(temperature_match.group(2))
-                if temperature_match.group(2) is not None
-                else None
-            )
-            status = "ok"
-        else:
-            unavailable_match = UNAVAILABLE_MESSAGE.fullmatch(line)
-            if unavailable_match is None:
-                return None
-            temperature_c = None
-            battery_voltage = (
-                float(unavailable_match.group(1))
-                if unavailable_match.group(1) is not None
-                else None
-            )
-            status = "unavailable"
+        report_match = TEMPERATURE_LIST_MESSAGE.fullmatch(line)
+        legacy_unavailable = UNAVAILABLE_MESSAGE.fullmatch(line)
+        if report_match is None and legacy_unavailable is None:
+            return None
+
+        battery_text = (
+            report_match.group("battery")
+            if report_match is not None
+            else legacy_unavailable.group(1)
+        )
+        battery_voltage = float(battery_text) if battery_text is not None else None
         if battery_voltage is not None and (
             not math.isfinite(battery_voltage) or not 0 < battery_voltage <= 10
         ):
             LOG.error("Ignoring report with out-of-range battery voltage: %s", line)
             return None
+
+        if legacy_unavailable is not None:
+            parsed_readings = [("DS18B20", None, "unavailable")]
+        else:
+            readings_text = report_match.group("readings")
+            parsed_readings: list[tuple[str, float | None, str]] = []
+            seen_names: set[str] = set()
+            for item in readings_text.split(","):
+                item = item.strip()
+                named_match = NAMED_TEMPERATURE.fullmatch(item)
+                legacy_match = LEGACY_TEMPERATURE.fullmatch(item)
+                if named_match is not None:
+                    name = named_match.group("name")
+                    temperature_text = named_match.group("temperature")
+                    status = "ok" if temperature_text is not None else "unavailable"
+                    temperature_c = (
+                        float(temperature_text) if temperature_text is not None else None
+                    )
+                elif legacy_match is not None and len(readings_text.split(",")) == 1:
+                    name = "DS18B20"
+                    temperature_c = float(legacy_match.group("temperature"))
+                    status = "ok"
+                else:
+                    LOG.error("Ignoring malformed DS18B20 reading: %s", item)
+                    return None
+
+                if name in seen_names:
+                    LOG.error("Ignoring duplicate DS18B20 probe name: %s", name)
+                    return None
+                seen_names.add(name)
+                if temperature_c is not None and (
+                    not math.isfinite(temperature_c) or not -55 <= temperature_c <= 125
+                ):
+                    LOG.error("Ignoring out-of-range DS18B20 temperature: %s", item)
+                    return None
+                parsed_readings.append((name, temperature_c, status))
+
+            if not parsed_readings:
+                return None
 
         device_id = self._device_map.get(sender)
         if device_id is None:
@@ -168,15 +202,19 @@ class MessageParser:
                 sender,
             )
             return None
-        return {
-            "event_id": str(uuid.uuid4()),
-            "device_id": device_id,
-            "sensor_name": sender,
-            "temperature_c": temperature_c,
-            "battery_voltage": battery_voltage,
-            "status": status,
-            "message": line,
-        }
+        return [
+            {
+                "event_id": str(uuid.uuid4()),
+                "device_id": device_id,
+                "sensor_name": sender,
+                "probe_name": probe_name,
+                "temperature_c": temperature_c,
+                "battery_voltage": battery_voltage,
+                "status": status,
+                "message": line,
+            }
+            for probe_name, temperature_c, status in parsed_readings
+        ]
 
 
 class LocalSpool:
@@ -271,13 +309,14 @@ def run(config: Config) -> None:
             raw_line = port.readline()
             if raw_line:
                 line = raw_line.decode("utf-8", errors="replace").strip()
-                report = parser.feed(line)
-                if report is not None:
-                    spool.add(report)
+                reports = parser.feed(line)
+                if reports is not None:
+                    for report in reports:
+                        spool.add(report)
                     LOG.info(
-                        "Queued %s report from %s",
-                        report["status"],
-                        report["sensor_name"],
+                        "Queued %d temperature probe report(s) from %s",
+                        len(reports),
+                        reports[0]["sensor_name"],
                     )
 
             now = time.monotonic()

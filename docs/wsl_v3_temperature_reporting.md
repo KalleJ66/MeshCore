@@ -6,28 +6,29 @@ database.
 
 ## What the firmware does
 
-Build the `Heltec_WSL3_ds18b20` PlatformIO environment. The firmware reads the
-DS18B20, sends a low-priority text alert to ACL clients allowed to receive
-low-priority alerts, then enters ESP32 deep sleep for one hour after the alert
-queue finishes. High-temperature and battery warnings use high-priority alerts.
+Build the `Heltec_WSL3_ds18b20` PlatformIO environment. Up to three DS18B20
+probes share GPIO4. The firmware sends their named readings in one low-priority
+text alert to ACL clients allowed to receive low-priority alerts, then enters
+ESP32 deep sleep for one hour after the alert queue finishes.
+High-temperature and battery warnings use alerts as configured.
 
-The report text is similar to:
+For example, after naming two probes, the report is:
 
 ```text
-DS18B20: 23.4 C; Battery: 3.91 V
+DS18B20: greenhouse=23.4 C, water=19.8 C; Battery: 3.91 V
 ```
 
-If the sensor is disconnected, it reports:
+If a configured probe is disconnected, it remains in the report as unavailable:
 
 ```text
-DS18B20 sensor unavailable; Battery: 3.91 V
+DS18B20: greenhouse=unavailable, water=19.8 C; Battery: 3.91 V
 ```
 
 The battery voltage is the sensor board's battery reading, formatted in volts
-to two decimal places. The gateway collector stores it alongside temperature;
-the web application shows separate temperature and battery-voltage plots.
-For an existing deployment, update the sensor firmware, Raspberry Pi collector,
-and Vultr service as described in the
+to two decimal places. The gateway collector stores one database record per
+probe and the dashboard charts probes separately. For an existing deployment,
+update the sensor firmware, Raspberry Pi collector, and Vultr service as
+described in the
 [application update instructions](../temperature_reporting/README.md#update-an-existing-sensor-deployment).
 
 ## Connect the DS18B20 to the WSL3
@@ -60,24 +61,35 @@ do not infer the pinout from a waterproof probe's wire colors.
 ### Test the sensor from the serial CLI
 
 With the `Heltec_WSL3_ds18b20` firmware running, open its USB serial port at
-115200 baud and send:
+115200 baud and send `scan ds18b20` (or the existing `get ds18b20` command).
+The command converts the bus and reports each of up to three device ROM IDs and
+current temperature:
 
 ```text
-get ds18b20
+1-Wire=2; 28FF641D8A1604A3=23.4C; 28FF641D8A1604B7=19.8C
 ```
 
-The reply reports the number of 1-Wire devices found, the first device's ROM
-address, and its current temperature, for example:
+To identify probes, run the scan repeatedly while holding one probe in your
+hand. Its reading should rise; note the corresponding 16-digit ROM ID. Then
+assign a short unique name (1-12 letters, digits, `_` or `-`) to each ROM:
 
 ```text
-1-Wire=1 ROM=28FF641D8A1604A3 temp=23.4 C
+set ds18b20 28FF641D8A1604A3 greenhouse
+set ds18b20 28FF641D8A1604B7 water
+get ds18b20 names
 ```
 
-`No 1-Wire devices found on GPIO4` means the bus scan found no device. A reply
-ending in `read failed` means a device was found but its temperature could not
-be read; check the wiring, power, and pull-up. The command performs a fresh
-temperature conversion, so allow up to about a second for its reply. It is
-available only in the DS18B20 build.
+Names are stored on the sensor board and survive reboot. The report uses those
+names; unnamed devices temporarily use `probe1`, `probe2`, or `probe3` based on
+their current bus order. To remove an assignment, use
+`clear ds18b20 <ROM>`. The scan takes a fresh temperature conversion, so allow
+up to about a second for the reply. `No 1-Wire devices found on GPIO4` means
+the bus scan found none. A device shown as `ERR` was detected but could not be
+read reliably.
+
+The firmware supports up to three probes on the same 1-Wire data wire and
+shared ground/power. Use one 4.7 kOhm pull-up resistor for the bus, not one per
+probe.
 
 ### Cable length and routing
 

@@ -15,7 +15,7 @@ The Raspberry Pi collector recognizes serial output of the form:
 
 ```text
 (DIRECT) MSG -> from greenhouse-01
-   DS18B20: 23.4 C; Battery: 3.91 V
+   DS18B20: greenhouse=23.4 C, water=19.8 C; Battery: 3.91 V
 ```
 
 It maps the gateway's contact name to the sensor's full 64-character public
@@ -25,15 +25,16 @@ a temporary Internet outage does not discard readings. Each report has an
 idempotency ID, so retrying after a lost HTTP response does not create a
 duplicate database row. The server timestamps each report when it is received;
 `simple_secure_chat` does not print the sensor's original report timestamp.
-The application stores the temperature and battery voltage separately and
-plots each on its own chart. Reports from older sensor firmware are still
-accepted, with battery voltage left blank.
+The application stores each named probe reading separately, alongside battery
+voltage, and plots each probe on its own chart. Reports from older sensor
+firmware are still accepted as the `DS18B20` probe, with battery voltage left
+blank.
 
 ## Update an existing sensor deployment
 
-The hourly alert format now includes both values, for example
-`DS18B20: 23.4 C; Battery: 3.91 V`. Update all three pieces so the new
-collector recognizes the report:
+The hourly alert format now includes named probe readings and battery voltage,
+for example `DS18B20: greenhouse=23.4 C, water=19.8 C; Battery: 3.91 V`.
+Update all three pieces so the collector stores one row per named probe:
 
 1. Rebuild and flash `Heltec_WSL3_ds18b20` to the sensor.
 2. Copy the updated `collector.py` to `/opt/meshcore-temperature/collector.py`
@@ -42,9 +43,10 @@ collector recognizes the report:
 3. Copy the updated server files to Vultr and run
    `docker compose up -d --build`.
 
-The server adds the new nullable database column during startup. Existing
-readings remain intact, and legacy reports without battery voltage continue to
-be accepted and displayed with an empty battery value.
+The server adds the `probe_name` column and any missing battery-voltage column
+during startup. Existing readings remain intact; older single-probe reports
+continue to be accepted as the `DS18B20` probe, including reports without
+battery voltage.
 
 ## Deploy the web service on Vultr
 

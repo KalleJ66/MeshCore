@@ -27,6 +27,37 @@ class ReadingInputTests(unittest.TestCase):
         self.assertEqual(reading.device_id, "a" * 64)
         self.assertEqual(reading.temperature_c, 23.4)
         self.assertEqual(reading.battery_voltage, 3.91)
+        self.assertEqual(reading.probe_name, "DS18B20")
+
+    def test_accepts_a_named_probe(self) -> None:
+        reading = ReadingInput.model_validate(
+            {
+                "event_id": str(uuid4()),
+                "device_id": "a" * 64,
+                "sensor_name": "greenhouse-01",
+                "probe_name": "soil_1",
+                "temperature_c": 18.2,
+                "battery_voltage": 3.91,
+                "status": "ok",
+                "message": "DS18B20: soil_1=18.2 C; Battery: 3.91 V",
+            }
+        )
+
+        self.assertEqual(reading.probe_name, "soil_1")
+
+    def test_rejects_invalid_probe_name(self) -> None:
+        with self.assertRaises(ValidationError):
+            ReadingInput.model_validate(
+                {
+                    "event_id": str(uuid4()),
+                    "device_id": "a" * 64,
+                    "sensor_name": "greenhouse-01",
+                    "probe_name": "soil probe",
+                    "temperature_c": 18.2,
+                    "status": "ok",
+                    "message": "DS18B20: soil=18.2 C",
+                }
+            )
 
     def test_accepts_unavailable_sensor_without_temperature(self) -> None:
         reading = ReadingInput.model_validate(

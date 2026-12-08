@@ -26,42 +26,79 @@ class MessageParserTests(unittest.TestCase):
     def test_parses_temperature_after_message_header(self) -> None:
         self.assertIsNone(self.parser.feed("(DIRECT) MSG -> from greenhouse-01"))
 
-        report = self.parser.feed("   DS18B20: 23.4 C; Battery: 3.91 V")
+        reports = self.parser.feed("   DS18B20: probe1=23.4 C; Battery: 3.91 V")
 
-        self.assertIsNotNone(report)
-        assert report is not None
+        self.assertIsNotNone(reports)
+        assert reports is not None
+        self.assertEqual(len(reports), 1)
+        report = reports[0]
         self.assertEqual(report["device_id"], DEVICE_ID)
         self.assertEqual(report["sensor_name"], "greenhouse-01")
+        self.assertEqual(report["probe_name"], "probe1")
         self.assertEqual(report["temperature_c"], 23.4)
         self.assertEqual(report["battery_voltage"], 3.91)
         self.assertEqual(report["status"], "ok")
-        self.assertEqual(report["message"], "DS18B20: 23.4 C; Battery: 3.91 V")
+        self.assertEqual(
+            report["message"], "DS18B20: probe1=23.4 C; Battery: 3.91 V"
+        )
         self.assertTrue(report["event_id"])
 
     def test_parses_unavailable_sensor_report(self) -> None:
         self.parser.feed("(FLOOD) MSG -> from greenhouse-01")
 
-        report = self.parser.feed("DS18B20 sensor unavailable; Battery: 3.75 V")
+        reports = self.parser.feed(
+            "DS18B20: probe1=unavailable; Battery: 3.75 V"
+        )
 
-        self.assertIsNotNone(report)
-        assert report is not None
+        self.assertIsNotNone(reports)
+        assert reports is not None
+        report = reports[0]
         self.assertIsNone(report["temperature_c"])
         self.assertEqual(report["battery_voltage"], 3.75)
         self.assertEqual(report["status"], "unavailable")
 
+    def test_accepts_legacy_unavailable_sensor_report(self) -> None:
+        self.parser.feed("(FLOOD) MSG -> from greenhouse-01")
+
+        reports = self.parser.feed("DS18B20 sensor unavailable; Battery: 3.75 V")
+
+        self.assertIsNotNone(reports)
+        assert reports is not None
+        self.assertEqual(reports[0]["probe_name"], "DS18B20")
+        self.assertIsNone(reports[0]["temperature_c"])
+        self.assertEqual(reports[0]["battery_voltage"], 3.75)
+        self.assertEqual(reports[0]["status"], "unavailable")
+
     def test_accepts_legacy_temperature_report_without_battery(self) -> None:
         self.parser.feed("(DIRECT) MSG -> from greenhouse-01")
 
-        report = self.parser.feed("DS18B20: 23.4 C")
+        reports = self.parser.feed("DS18B20: 23.4 C")
 
-        self.assertIsNotNone(report)
-        assert report is not None
+        self.assertIsNotNone(reports)
+        assert reports is not None
+        report = reports[0]
+        self.assertEqual(report["probe_name"], "DS18B20")
         self.assertIsNone(report["battery_voltage"])
+
+    def test_splits_named_readings_into_independent_records(self) -> None:
+        self.parser.feed("(DIRECT) MSG -> from greenhouse-01")
+
+        reports = self.parser.feed(
+            "DS18B20: soil=21.5 C, water=unavailable; Battery: 3.91 V"
+        )
+
+        self.assertIsNotNone(reports)
+        assert reports is not None
+        self.assertEqual([report["probe_name"] for report in reports], ["soil", "water"])
+        self.assertEqual([report["temperature_c"] for report in reports], [21.5, None])
+        self.assertEqual([report["status"] for report in reports], ["ok", "unavailable"])
+        self.assertEqual([report["battery_voltage"] for report in reports], [3.91, 3.91])
+        self.assertNotEqual(reports[0]["event_id"], reports[1]["event_id"])
 
     def test_ignores_report_with_invalid_battery_voltage(self) -> None:
         self.parser.feed("(DIRECT) MSG -> from greenhouse-01")
 
-        report = self.parser.feed("DS18B20: 23.4 C; Battery: 0.00 V")
+        report = self.parser.feed("DS18B20: probe1=23.4 C; Battery: 0.00 V")
 
         self.assertIsNone(report)
 

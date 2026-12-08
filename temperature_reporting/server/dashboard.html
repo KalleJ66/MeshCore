@@ -35,6 +35,8 @@
     <div class="controls">
       <label for="device">Sensor</label>
       <select id="device"><option value="">All sensors</option></select>
+      <label for="probe">Probe</label>
+      <select id="probe"><option value="">All probes</option></select>
       <button id="refresh" type="button">Refresh</button>
       <span id="status" role="status"></span>
     </div>
@@ -43,29 +45,30 @@
     <h2>Temperature</h2>
     <svg id="temperature-chart" class="reading-chart" viewBox="0 0 960 360" role="img" aria-label="Temperature readings over time">
       <g class="axes"></g>
-      <polyline class="chart-line" points=""></polyline>
-      <g class="chart-points"></g>
+      <g class="series"></g>
+      <g class="legend"></g>
     </svg>
   </section>
   <section class="panel" aria-label="Battery voltage chart">
     <h2>Battery voltage</h2>
     <svg id="battery-chart" class="reading-chart" viewBox="0 0 960 360" role="img" aria-label="Battery voltage readings over time">
       <g class="axes"></g>
-      <polyline class="chart-line" points=""></polyline>
-      <g class="chart-points"></g>
+      <g class="series"></g>
+      <g class="legend"></g>
     </svg>
   </section>
   <section class="panel">
     <h2>Recent reports</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Received</th><th>Sensor</th><th>Temperature</th><th>Battery</th><th>Status</th></tr></thead>
+        <thead><tr><th>Received</th><th>Sensor</th><th>Probe</th><th>Temperature</th><th>Battery</th><th>Status</th></tr></thead>
         <tbody id="readings"></tbody>
       </table>
     </div>
   </section>
   <script>
     const deviceSelect = document.querySelector("#device");
+    const probeSelect = document.querySelector("#probe");
     const statusText = document.querySelector("#status");
     const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -93,20 +96,48 @@
       if (devices.some(device => device.device_id === selected)) deviceSelect.value = selected;
     }
 
+    async function loadProbes() {
+      const params = new URLSearchParams();
+      if (deviceSelect.value) params.set("device_id", deviceSelect.value);
+      const response = await fetch(`/api/probes?${params}`);
+      if (!response.ok) throw new Error(`Could not load probes (HTTP ${response.status})`);
+      const probes = await response.json();
+      const selected = probeSelect.value;
+      probeSelect.replaceChildren(new Option("All probes", ""));
+      for (const probe of probes) {
+        const key = JSON.stringify([probe.device_id, probe.probe_name]);
+        const label = deviceSelect.value
+          ? probe.probe_name
+          : `${probe.sensor_name} · ${probe.probe_name}`;
+        probeSelect.add(new Option(label, key));
+      }
+      if (probes.some(probe =>
+        JSON.stringify([probe.device_id, probe.probe_name]) === selected
+      )) probeSelect.value = selected;
+    }
+
     function drawChart(readings, chartId, field, unit) {
       const chart = document.querySelector(`#${chartId}`);
       const axes = chart.querySelector(".axes");
-      const line = chart.querySelector(".chart-line");
-      const points = chart.querySelector(".chart-points");
+      const seriesGroup = chart.querySelector(".series");
+      const legend = chart.querySelector(".legend");
       axes.replaceChildren();
-      points.replaceChildren();
-      line.setAttribute("points", "");
+      seriesGroup.replaceChildren();
+      legend.replaceChildren();
 
-      const values = readings
-        .filter(row => row[field] !== null)
-        .slice()
-        .reverse()
-        .map(row => ({ time: Date.parse(row.received_at), value: row[field] }));
+      const groups = new Map();
+      for (const row of readings) {
+        if (row[field] === null) continue;
+        const key = JSON.stringify([row.device_id, row.probe_name]);
+        if (!groups.has(key)) {
+          groups.set(key, { label: `${row.sensor_name} · ${row.probe_name}`, points: [] });
+        }
+        groups.get(key).points.push({
+          time: Date.parse(row.received_at),
+          value: row[field]
+        });
+      }
+      const values = [...groups.values()].flatMap(group => group.points);
       if (!values.length) {
         axes.append(svgElement("text", { x: 480, y: 180, "text-anchor": "middle", class: "axis-label" }, `No ${unit} readings yet`));
         return;
@@ -133,9 +164,32 @@
       if (maxTime !== minTime) {
         axes.append(svgElement("text", { x: width - right, y: height - 14, "text-anchor": "end", class: "axis-label" }, formatTime(new Date(maxTime).toISOString())));
       }
-      line.setAttribute("points", values.map(point => `${x(point.time)},${y(point.value)}`).join(" "));
-      for (const point of values) {
-        points.append(svgElement("circle", { cx: x(point.time), cy: y(point.value), r: 4 }));
+      const colors = ["#087e8b", "#d1495b", "#edae49", "#4f6d7a", "#7b2cbf", "#2a9d8f"];
+      let seriesIndex = 0;
+      for (const group of groups.values()) {
+        group.points.sort((a, b) => a.time - b.time);
+        const color = colors[seriesIndex % colors.length];
+        const points = group.points;
+        seriesGroup.append(svgElement("polyline", {
+          points: points.map(point => `${x(point.time)},${y(point.value)}`).join(" "),
+          class: "chart-line",
+          style: `stroke:${color}`
+        }));
+        const pointGroup = svgElement("g", { class: "chart-points", style: `fill:${color}` });
+        for (const point of points) {
+          pointGroup.append(svgElement("circle", {
+            cx: x(point.time),
+            cy: y(point.value),
+            r: 4,
+            style: `fill:${color}`
+          }));
+        }
+        seriesGroup.append(pointGroup);
+        const legendX = left + (seriesIndex % 3) * 290;
+        const legendY = 16 + Math.floor(seriesIndex / 3) * 16;
+        legend.append(svgElement("circle", { cx: legendX, cy: legendY, r: 4, style: `fill:${color}` }));
+        legend.append(svgElement("text", { x: legendX + 9, y: legendY + 4, class: "axis-label" }, group.label));
+        seriesIndex++;
       }
     }
 
@@ -143,11 +197,18 @@
       statusText.textContent = "Loading…";
       try {
         await loadDevices();
+        await loadProbes();
         const params = new URLSearchParams({ limit: "500" });
         if (deviceSelect.value) params.set("device_id", deviceSelect.value);
         const response = await fetch(`/api/readings?${params}`);
         if (!response.ok) throw new Error(`Could not load readings (HTTP ${response.status})`);
-        const readings = await response.json();
+        let readings = await response.json();
+        if (probeSelect.value) {
+          const [deviceId, probeName] = JSON.parse(probeSelect.value);
+          readings = readings.filter(row =>
+            row.device_id === deviceId && row.probe_name === probeName
+          );
+        }
         drawChart(readings, "temperature-chart", "temperature_c", "°C");
         drawChart(readings, "battery-chart", "battery_voltage", "V");
         const body = document.querySelector("#readings");
@@ -157,6 +218,7 @@
           for (const value of [
             formatTime(row.received_at),
             row.sensor_name,
+            row.probe_name,
             row.temperature_c === null ? "—" : `${row.temperature_c.toFixed(1)} °C`,
             row.battery_voltage === null ? "—" : `${row.battery_voltage.toFixed(2)} V`,
             row.status
@@ -175,6 +237,7 @@
 
     document.querySelector("#refresh").addEventListener("click", refresh);
     deviceSelect.addEventListener("change", refresh);
+    probeSelect.addEventListener("change", refresh);
     refresh();
     setInterval(refresh, 60000);
   </script>

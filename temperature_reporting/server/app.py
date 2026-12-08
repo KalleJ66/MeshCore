@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS temperature_readings (
     event_id UUID NOT NULL UNIQUE,
     device_id CHAR(64) NOT NULL,
     sensor_name VARCHAR(64) NOT NULL,
+    probe_name VARCHAR(16) NOT NULL DEFAULT 'DS18B20',
     temperature_c DOUBLE PRECISION,
     battery_voltage DOUBLE PRECISION,
     status VARCHAR(16) NOT NULL CHECK (status IN ('ok', 'unavailable')),
@@ -48,6 +49,10 @@ CREATE INDEX IF NOT EXISTS temperature_readings_device_time
 ALTER TABLE temperature_readings
 ADD COLUMN IF NOT EXISTS battery_voltage DOUBLE PRECISION
 """,
+    """
+ALTER TABLE temperature_readings
+ADD COLUMN IF NOT EXISTS probe_name VARCHAR(16) NOT NULL DEFAULT 'DS18B20'
+""",
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -59,6 +64,12 @@ class ReadingInput(BaseModel):
     event_id: UUID
     device_id: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
     sensor_name: str = Field(min_length=1, max_length=64)
+    probe_name: str = Field(
+        default="DS18B20",
+        min_length=1,
+        max_length=16,
+        pattern=r"^[A-Za-z0-9_-]+$",
+    )
     temperature_c: float | None = Field(default=None, ge=-55, le=125)
     battery_voltage: float | None = Field(default=None, gt=0, le=10)
     status: Literal["ok", "unavailable"]
@@ -85,6 +96,12 @@ class DeviceOutput(BaseModel):
     device_id: str
     sensor_name: str
     last_received_at: str
+
+
+class ProbeOutput(BaseModel):
+    device_id: str
+    sensor_name: str
+    probe_name: str
 
 
 @asynccontextmanager
@@ -155,17 +172,19 @@ def create_reading(reading: ReadingInput) -> ReadingOutput:
         row = connection.execute(
             """
             INSERT INTO temperature_readings
-                (event_id, device_id, sensor_name, temperature_c, battery_voltage, status, message)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+                (event_id, device_id, sensor_name, probe_name, temperature_c,
+                 battery_voltage, status, message)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (event_id) DO UPDATE
                 SET event_id = EXCLUDED.event_id
-            RETURNING id, device_id, sensor_name, temperature_c, battery_voltage, status,
-                      event_id, message, received_at
+            RETURNING id, device_id, sensor_name, probe_name, temperature_c,
+                      battery_voltage, status, event_id, message, received_at
             """,
             (
                 reading.event_id,
                 reading.device_id,
                 reading.sensor_name,
+                reading.probe_name,
                 reading.temperature_c,
                 reading.battery_voltage,
                 reading.status,
@@ -186,8 +205,8 @@ def list_readings(
         if device_id is None:
             rows = connection.execute(
                 """
-                SELECT id, device_id, sensor_name, temperature_c, battery_voltage, status,
-                       event_id, message, received_at
+                SELECT id, device_id, sensor_name, probe_name, temperature_c,
+                       battery_voltage, status, event_id, message, received_at
                 FROM temperature_readings
                 ORDER BY received_at DESC
                 LIMIT %s
@@ -197,8 +216,8 @@ def list_readings(
         else:
             rows = connection.execute(
                 """
-                SELECT id, device_id, sensor_name, temperature_c, battery_voltage, status,
-                       event_id, message, received_at
+                SELECT id, device_id, sensor_name, probe_name, temperature_c,
+                       battery_voltage, status, event_id, message, received_at
                 FROM temperature_readings
                 WHERE device_id = %s
                 ORDER BY received_at DESC
@@ -207,6 +226,24 @@ def list_readings(
                 (device_id.lower(), limit),
             ).fetchall()
     return [reading_output(row) for row in rows]
+
+
+@app.get("/api/probes", response_model=list[ProbeOutput])
+def list_probes(
+    device_id: Annotated[str | None, Query(pattern=r"^[0-9a-fA-F]{64}$")] = None,
+) -> list[ProbeOutput]:
+    normalized_device_id = device_id.lower() if device_id is not None else None
+    with psycopg.connect(**DB_CONFIG, row_factory=dict_row) as connection:
+        rows = connection.execute(
+            """
+            SELECT DISTINCT device_id, sensor_name, probe_name
+            FROM temperature_readings
+            WHERE (%s IS NULL OR device_id = %s)
+            ORDER BY sensor_name, probe_name
+            """,
+            (normalized_device_id, normalized_device_id),
+        ).fetchall()
+    return [ProbeOutput.model_validate(row) for row in rows]
 
 
 @app.get("/api/devices", response_model=list[DeviceOutput])
