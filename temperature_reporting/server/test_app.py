@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import ValidationError
 
-from app import ReadingInput, require_api_token
+from app import ReadingInput, list_probes, require_api_token
 
 
 class ReadingInputTests(unittest.TestCase):
@@ -150,6 +150,30 @@ class ApiTokenTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as incorrect:
                 require_api_token(wrong)
             self.assertEqual(incorrect.exception.status_code, 401)
+
+
+class ProbeListTests(unittest.TestCase):
+    def test_lists_probes_without_optional_filter_parameter(self) -> None:
+        with patch("app.psycopg.connect") as connect:
+            connection = connect.return_value.__enter__.return_value
+            connection.execute.return_value.fetchall.return_value = []
+
+            self.assertEqual(list_probes(), [])
+
+        query = connection.execute.call_args.args[0]
+        self.assertIn("SELECT DISTINCT device_id, sensor_name, probe_name", query)
+        self.assertNotIn("%s", query)
+
+    def test_filters_probes_by_normalized_device_id(self) -> None:
+        with patch("app.psycopg.connect") as connect:
+            connection = connect.return_value.__enter__.return_value
+            connection.execute.return_value.fetchall.return_value = []
+
+            self.assertEqual(list_probes("A" * 64), [])
+
+        query, parameters = connection.execute.call_args.args
+        self.assertIn("WHERE device_id = %s", query)
+        self.assertEqual(parameters, ("a" * 64,))
 
 
 if __name__ == "__main__":

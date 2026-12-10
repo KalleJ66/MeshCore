@@ -60,32 +60,68 @@ do not infer the pinout from a waterproof probe's wire colors.
 
 ### Test the sensor from the serial CLI
 
-With the `Heltec_WSL3_ds18b20` firmware running, open its USB serial port at
-115200 baud and send `scan ds18b20` (or the existing `get ds18b20` command).
-The command converts the bus and reports each of up to three device ROM IDs and
-current temperature:
+Use the sensor board's USB serial connection for these commands. Open its
+serial port at **115200 baud**, select a line ending that sends a carriage
+return (CR or CRLF), and make sure the sensor firmware is running.
+
+The sensor stays awake for a **60-second CLI window after each boot or
+scheduled wake**. If it is already asleep, press and release the board's
+**RST/RESET** button (or reconnect its power) to reboot it and open another
+CLI window. The serial port can remain visible on the computer while the
+sensor is asleep, but commands sent during sleep are not processed. After the
+window, the firmware continues its normal hourly report and deep-sleep cycle.
+Connect all the probes you want to name, then send:
+
+```text
+scan ds18b20
+```
+
+`get ds18b20` is an alias for the same scan. The board converts the 1-Wire bus
+and prints each detected probe's **ROM ID** and current temperature, for
+example:
 
 ```text
 1-Wire=2; 28FF641D8A1604A3=23.4C; 28FF641D8A1604B7=19.8C
 ```
 
-To identify probes, run the scan repeatedly while holding one probe in your
-hand. Its reading should rise; note the corresponding 16-digit ROM ID. Then
-assign a short unique name (1-12 letters, digits, `_` or `-`) to each ROM:
+To match each physical probe to its ROM ID:
 
-```text
-set ds18b20 28FF641D8A1604A3 greenhouse
-set ds18b20 28FF641D8A1604B7 water
-get ds18b20 names
-```
+1. Run `scan ds18b20` and note the IDs and temperatures.
+2. Hold **one probe at a time** in your hand for several seconds, then scan
+   again. Its temperature should rise; the ROM ID beside the rising value is
+   that probe's ID. Repeat for each probe and write down the mapping.
+3. Give each ID a short, unique name that describes where that probe is
+   installed. Use 1-12 letters, digits, `_` or `-` (no spaces). Enter one
+   command per probe, using the exact 16-character ROM ID from the scan. Use
+   the full ID as printed; its first two characters do not have to be `28`:
 
-Names are stored on the sensor board and survive reboot. The report uses those
-names; unnamed devices temporarily use `probe1`, `probe2`, or `probe3` based on
-their current bus order. To remove an assignment, use
-`clear ds18b20 <ROM>`. The scan takes a fresh temperature conversion, so allow
-up to about a second for the reply. `No 1-Wire devices found on GPIO4` means
-the bus scan found none. A device shown as `ERR` was detected but could not be
-read reliably.
+   ```text
+   set ds18b20 28FF641D8A1604A3 greenhouse
+   set ds18b20 28FF641D8A1604B7 water
+   ```
+
+4. Check that the associations were saved:
+
+   ```text
+   get ds18b20 names
+   ```
+
+   The reply lists entries as `ROM=name`, for example:
+
+   ```text
+   28FF641D8A1604A3=greenhouse; 28FF641D8A1604B7=water
+   ```
+
+The ROM ID is the probe's persistent hardware ID; the name is your label for
+that ID. The hourly report uses the assigned name even if the probes' order on
+the bus changes. Names are saved on the sensor board and survive reboot.
+Unassigned probes are called `probe1`, `probe2` or `probe3` according to their
+current bus order, so assign names if you need labels that remain tied to
+specific probes. To remove an assignment, send `clear ds18b20 <ROM>`.
+
+Each scan makes a fresh temperature conversion, so allow about a second for
+the reply. `No 1-Wire devices found on GPIO4` means no probes were detected. A
+probe shown as `ERR` was detected but could not be read reliably.
 
 The firmware supports up to three probes on the same 1-Wire data wire and
 shared ground/power. Use one 4.7 kOhm pull-up resistor for the bus, not one per

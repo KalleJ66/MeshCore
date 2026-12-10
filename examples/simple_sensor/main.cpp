@@ -11,6 +11,7 @@
 OneWire oneWire(DS18B20_PIN);
 DallasTemperature ds18b20(&oneWire);
 static const uint32_t SENSOR_REPORT_INTERVAL_SECS = 60UL * 60UL;
+static const uint32_t SENSOR_CLI_WINDOW_MILLIS = 60UL * 1000UL;
 
 struct ProbeName {
   char rom[DS18B20_ROM_TEXT_LEN];
@@ -61,11 +62,16 @@ public:
        _fs = fs;
        loadProbeNames();
        SensorMesh::begin(fs);
+       cli_window_started_at = millis();
   }
 #endif
 
 #ifdef DS18B20_PIN
   bool shouldEnterDeepSleep() {
+    if ((uint32_t)(millis() - cli_window_started_at) <
+        SENSOR_CLI_WINDOW_MILLIS) {
+      return false;
+    }
     if (!report_enqueued || hasPendingAlerts()) {
       return false;
     }
@@ -84,6 +90,7 @@ protected:
   float ds18b20_temperature = NAN;
   bool report_enqueued = false;
   bool recipient_warning_printed = false;
+  uint32_t cli_window_started_at = 0;
   FILESYSTEM* _fs = nullptr;
   ProbeName probe_names[MAX_DS18B20_PROBES];
 #endif
@@ -244,7 +251,7 @@ protected:
       *name++ = 0;
       while (*name == ' ') name++;
       if (!validRom(rom) || !validProbeName(name)) {
-        strcpy(reply, "ROM must be 28 + 14 hex; name: 1-12 letters/digits/_/-");
+        strcpy(reply, "ROM must be 16 hex; name: 1-12 letters/digits/_/-");
         return true;
       }
       if (!setProbeName(rom, name)) {
@@ -333,7 +340,7 @@ private:
     while (len < DS18B20_ROM_TEXT_LEN && rom[len] != 0) {
       len++;
     }
-    if (len != 16 || rom[0] != '2' || rom[1] != '8') {
+    if (len != 16) {
       return false;
     }
     for (uint8_t i = 0; i < 16; i++) {

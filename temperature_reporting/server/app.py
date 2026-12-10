@@ -234,15 +234,24 @@ def list_probes(
 ) -> list[ProbeOutput]:
     normalized_device_id = device_id.lower() if device_id is not None else None
     with psycopg.connect(**DB_CONFIG, row_factory=dict_row) as connection:
-        rows = connection.execute(
-            """
-            SELECT DISTINCT device_id, sensor_name, probe_name
-            FROM temperature_readings
-            WHERE (%s IS NULL OR device_id = %s)
-            ORDER BY sensor_name, probe_name
-            """,
-            (normalized_device_id, normalized_device_id),
-        ).fetchall()
+        if normalized_device_id is None:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT device_id, sensor_name, probe_name
+                FROM temperature_readings
+                ORDER BY sensor_name, probe_name
+                """
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT device_id, sensor_name, probe_name
+                FROM temperature_readings
+                WHERE device_id = %s
+                ORDER BY sensor_name, probe_name
+                """,
+                (normalized_device_id,),
+            ).fetchall()
     return [ProbeOutput.model_validate(row) for row in rows]
 
 
